@@ -1,20 +1,17 @@
-"""Лабораторная работа №1. Двухфазный симплекс-метод: min/max."""
 import argparse
 import json
+import math
 
 EPS = 1e-9
-
 
 class InfeasibleProblem(ValueError):
     pass
 
-
 class UnboundedProblem(ValueError):
     pass
 
-
 def pivot(table, basis, r, s):
-    # Пересчёт симплекс-таблицы
+    #пересчёт симплекс-таблиц
     p = table[r][s]
     table[r] = [v / p for v in table[r]]
     for i in range(len(table)):
@@ -26,7 +23,7 @@ def pivot(table, basis, r, s):
 
 
 def simplex(table, basis, allowed):
-    # Внутренне решаем задачу на max
+    #внутренне решаем задачу на max
     for _ in range(10000):
         s = next((j for j in allowed if table[-1][j] < -EPS), None)
         if s is None:
@@ -37,25 +34,34 @@ def simplex(table, basis, allowed):
             raise UnboundedProblem("целевая функция не ограничена")
         _, r = min(candidates)
         pivot(table, basis, r, s)
-    raise RuntimeError("Превышено число итераций")
+    raise RuntimeError("Превышено число итераций симплекс-метода")
 
 
 def solve(c, A, signs, b, direction="min"):
+    direction = direction.lower()
     if direction not in ("min", "max"):
-        raise ValueError("Направление должно быть min или max")
-    m, n = len(b), len(c)
-    if not m or not n or len(A) != m or len(signs) != m or any(len(row) != n for row in A):
-        raise ValueError("Некорректные размеры матрицы ограничений")
-    if any(sign not in ("<=", "=", ">=") for sign in signs):
-        raise ValueError("Допустимые знаки: <=, =, >=")
-    A = [list(map(float, row)) for row in A]
-    b = list(map(float, b))
+        raise ValueError("Направление должно быть 'min' или 'max'")
+    n, m = len(c), len(b)
+    if n == 0 or m == 0 or len(A) != m or len(signs) != m:
+        raise ValueError("Размеры целевой функции и ограничений некорректны")
+    if any(len(row) != n for row in A):
+        raise ValueError("В каждой строке A должно быть столько коэффициентов, сколько переменных")
+    if any(s not in ("<=", "=", ">=") for s in signs):
+        raise ValueError("Знаки ограничений должны быть <=, = или >=")
+    if not all(math.isfinite(float(v)) for row in [c, b] + A for v in row):
+        raise ValueError("Все коэффициенты должны быть конечными числами")
+
+    A = [[float(v) for v in row] for row in A]
     signs = list(signs)
+    b = [float(v) for v in b]
     for i in range(m):
         if b[i] < 0:
             b[i] = -b[i]
             A[i] = [-v for v in A[i]]
-            signs[i] = {"<=": ">=", ">=": "<=", "=": "="}[signs[i]]
+            if signs[i] == "<=":
+                signs[i] = ">="
+            elif signs[i] == ">=":
+                signs[i] = "<="
 
     extra = sum(sign != "=" for sign in signs)
     artificial = sum(sign != "<=" for sign in signs)
@@ -92,6 +98,7 @@ def solve(c, A, signs, b, direction="min"):
         cb = phase1[basis[i]]
         for j in range(total + 1):
             table[-1][j] += cb * table[i][j]
+
     simplex(table, basis, range(total))
     if table[-1][-1] < -EPS:
         raise InfeasibleProblem("система ограничений несовместна")
@@ -106,88 +113,90 @@ def solve(c, A, signs, b, direction="min"):
                 i += 1
             else:
                 if abs(table[i][-1]) > EPS:
-                    raise InfeasibleProblem("искусственная переменная осталась положительной")
+                    raise InfeasibleProblem("невозможно удалить искусственную переменную")
                 table.pop(i)
                 basis.pop(i)
         else:
             i += 1
 
     keep = [j for j in range(total) if j not in artificial_cols]
-    new_indices = {j: k for k, j in enumerate(keep)}
+    old_to_new = {old: new for new, old in enumerate(keep)}
     table = [[row[j] for j in keep] + [row[-1]] for row in table]
-    basis = [new_indices[j] for j in basis]
+    basis = [old_to_new[j] for j in basis]
+
+    #для min максимизируем -c*x, для max максимизируем c*x.
     cost = [0.0] * len(keep)
     for j in range(n):
-        cost[j] = float(c[j]) if direction == "max" else -float(c[j])
+        cost[j] = float(c[j]) * (1 if direction == "max" else -1)
     table[-1] = [-v for v in cost] + [0.0]
     for i in range(len(basis)):
         cb = cost[basis[i]]
         for j in range(len(table[-1])):
             table[-1][j] += cb * table[i][j]
-    simplex(table, basis, range(len(keep)))
 
+    simplex(table, basis, range(len(keep)))
     x = [0.0] * n
     for i in range(len(basis)):
         if basis[i] < n:
             x[basis[i]] = max(0.0, table[i][-1])
-    return x, sum(float(c[j]) * x[j] for j in range(n))
+    value = sum(float(c[j]) * x[j] for j in range(n))
+    return x, value
 
 
-def interactive_task():
+def input_task():
     n = int(input("Количество переменных: "))
     m = int(input("Количество ограничений: "))
     direction = input("Направление (min/max): ").strip().lower()
-    c = [float(t) for t in input("Коэффициенты цели через пробел: ").split()]
+    c = [float(v) for v in input(f"{n} коэффициентов целевой функции через пробел: ").split()]
     A, signs, b = [], [], []
     for i in range(m):
-        row = input(f"Ограничение {i + 1}: коэффициенты, знак, RHS: ").split()
-        if len(row) != n + 2:
-            raise ValueError(f"Ожидалось {n + 2} полей")
-        A.append([float(v) for v in row[:n]])
-        signs.append(row[n])
-        b.append(float(row[-1]))
+        parts = input(f"Ограничение {i+1} (коэффициенты, знак <=/=/>=, RHS): ").split()
+        if len(parts) != n + 2:
+            raise ValueError(f"Ограничение {i+1}: ожидалось {n + 2} полей")
+        A.append([float(v) for v in parts[:n]])
+        signs.append(parts[n])
+        b.append(float(parts[-1]))
     return c, A, signs, b, direction
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Задача линейного программирования")
-    parser.add_argument("--file", help="JSON с c, A, signs, b, direction")
-    parser.add_argument("--interactive", action="store_true")
-    parser.add_argument("--direction", choices=["min", "max"])
+    parser = argparse.ArgumentParser(description="Двухфазный симплекс-метод")
+    parser.add_argument("--file", help="JSON-файл с полями c, A, signs, b, direction")
+    parser.add_argument("--interactive", action="store_true", help="Ввести коэффициенты с клавиатуры")
+    parser.add_argument("--direction", choices=["min", "max"], help="Переопределить направление")
     args = parser.parse_args()
     try:
         if args.file and args.interactive:
-            raise ValueError("Используйте --file либо --interactive")
+            raise ValueError("Укажите --file или --interactive, но не оба параметра")
         if args.file:
             with open(args.file, encoding="utf-8") as f:
-                data = json.load(f)
-            c, A, signs, b = (data[key] for key in ("c", "A", "signs", "b"))
-            direction = data.get("direction", "min")
+                task = json.load(f)
+            c, A, signs, b = (task[key] for key in ("c", "A", "signs", "b"))
+            direction = task.get("direction", "min")
         elif args.interactive:
-            c, A, signs, b, direction = interactive_task()
+            c, A, signs, b, direction = input_task()
         else:
-            # Вариант 4 по заданию: MAX (не MIN)
             c = [3, 1, 4, 2]
             A = [[2, 1, 1, 0], [1, 0, 1, 1], [0, 1, 0, 1]]
             signs = ["<=", "=", ">="]
             b = [8, 5, 4]
-            direction = "max"
+            direction = "min"
         if args.direction:
             direction = args.direction
         x, z = solve(c, A, signs, b, direction)
         print("Оптимальная точка:")
         for i, value in enumerate(x, 1):
             print(f"x{i} = {value:g}")
-        print(f"{'Максимальное' if direction == 'max' else 'Минимальное'} значение: {z:g}")
+        print(f"{'Максимальное' if direction == 'max' else 'Минимальное'} значение целевой функции: {z:g}")
         return 0
     except InfeasibleProblem:
         print("Решений нет: система ограничений несовместна.")
         return 1
     except UnboundedProblem:
-        print("Конечного оптимума нет: целевая функция не ограничена.")
+        print("Конечного оптимума нет: целевая функция не ограничена в выбранном направлении.")
         return 1
-    except (ValueError, KeyError, TypeError, OSError) as exc:
-        print(f"Ошибка входных данных: {exc}")
+    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as e:
+        print(f"Ошибка входных данных: {e}")
         return 2
 
 
