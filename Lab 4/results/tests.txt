@@ -1,0 +1,15 @@
+test_impossible (test_solver.TestSolver.test_impossible) ... ok
+test_independent_brute (test_solver.TestSolver.test_independent_brute) ... ok
+test_invalid (test_solver.TestSolver.test_invalid) ... ok
+test_main_problem (test_solver.TestSolver.test_main_problem) ... ok
+test_no_income_and_ties (test_solver.TestSolver.test_no_income_and_ties) ... ok
+test_one_stage_all_to_best (test_solver.TestSolver.test_one_stage_all_to_best) ... ok
+test_required_purchase (test_solver.TestSolver.test_required_purchase) ... ok
+test_sale_funds_purchase (test_solver.TestSolver.test_sale_funds_purchase) ... ok
+test_zero_capital (test_solver.TestSolver.test_zero_capital) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 7.513s
+
+OK
+Независимый перебор: 2.05750000; Беллман: 2.05750000
