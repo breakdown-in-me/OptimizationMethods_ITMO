@@ -9,7 +9,7 @@ test_sale_funds_purchase (test_solver.TestSolver.test_sale_funds_purchase) ... o
 test_zero_capital (test_solver.TestSolver.test_zero_capital) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 7.513s
+Ran 9 tests in 60.900s
 
 OK
 Независимый перебор: 2.05750000; Беллман: 2.05750000

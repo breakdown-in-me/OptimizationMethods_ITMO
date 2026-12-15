@@ -45,9 +45,10 @@ def last_value(x, prob, rate, q, minimum, fee):
     # достаточных деньгах оптимальны только обязательные покупки.
     u = np.zeros(3, np.int64)
     cash = x[3]
-    base = cash + np.dot(x[:3],avg)
+    base = cash
     safe = True
     for j in range(3):
+        base += x[j] * avg[j]
         if avg[j] > 1+fee[j]+EPS or avg[j] < 1-fee[j]-EPS:
             safe = False
         u[j] = max(0, math.ceil((minimum[j]-x[j]-EPS)/q[j]))
