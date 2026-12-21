@@ -1,4 +1,5 @@
-from run import get_function, optimize
+from functions import get_function
+from optimizer import optimize
 import csv
 from pathlib import Path
 import matplotlib.pyplot as plt
@@ -32,7 +33,7 @@ for ax, (n, pop), label in zip(axes.flat, r["snapshots"],
     ax.scatter(1, 1, marker="+", s=130, color="black", zorder=5, label="Минимум")
     ax.set(title=f"{label}  ·  {n} вычислений", xlabel="x₁", ylabel="x₂", aspect="equal")
 axes[0, 0].legend(fontsize=8, loc="upper right")
-save("trajectory")
+save("contour")
 
 fig, axes = plt.subplots(2, 1, figsize=(10, 6), layout="constrained")
 for ax, end in zip(axes, [10000, r["switches"][1] + 60]):
@@ -62,7 +63,7 @@ for i, (box, group, color) in enumerate(zip(boxes["boxes"], groups, [blue, green
     ax.scatter(i + np.linspace(-.11, .11, 30), group, color=color, s=9)
 ax.set(yscale="log", ylabel="Нормированная ошибка", title="30 запусков каждого метода")
 ax.grid(axis="y", alpha=.2)
-save("errors")
+save("boxplot")
 
 fig = plt.figure(figsize=(8, 5))
 ax = fig.add_subplot(projection="3d")

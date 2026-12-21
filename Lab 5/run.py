@@ -1,74 +1,76 @@
-import os
-for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ[key] = "1"
+"""
+Запуск метода на тестовой функции с выводом аргументов, значения функции,
+числа вычислений и затраченного времени.
 
+    python run.py --func rastrigin --seed 1
+    python run.py --func rastrigin --runs 30          # серия запусков со статистикой
+"""
 import argparse
-import csv
 import json
-from time import perf_counter
+import time
+
 import numpy as np
+
 from functions import get_function
 from optimizer import optimize
 
 
-def trial(t, seed, mode, limit):
-    count = 0
-
-    def counted(x):
-        nonlocal count
-        count += 1
-        if count > limit or x.shape != (2,) or not np.all((lo <= x) & (x <= hi)):
-            raise RuntimeError("Нарушены условия запуска")
-        return t(x)
-
-    lo, hi = np.array(t.bounds).T
-    start = perf_counter()
-    r = optimize(counted, t.bounds, limit, seed, t.constraints, mode=mode)
-    elapsed = perf_counter() - start
-    x = r["x"]
-    value = t(x)
-    assert count == r["nfe"] == len(r["history"]) and value == r["f"]
-    scale = max(1, abs(t.f_star))
-    error = (value - t.f_star) / scale
-    first = next((i for i, v in enumerate(r["history"], 1)
-                  if (v - t.f_star) / scale <= t.eps), None)
-    return dict(func=t.name, mode=mode, seed=seed, x1=float(x[0]), x2=float(x[1]),
-                f=value, nfe=count, time_s=elapsed, error=error,
-                success=error <= t.eps, first=first)
+class BudgetExceeded(BaseException):
+    pass
 
 
-def series(t, mode, seed, runs, limit):
-    if runs > 1:
-        trial(t, 0, mode, limit)
-    rows = [trial(t, s, mode, limit) for s in range(seed, seed + runs)]
-    if runs > 1:
-        f = [r["f"] for r in rows]
-        print(mode, "лучшее / медиана / худшее", min(f), np.median(f), max(f))
-        for key in ("success", "time_s", "nfe", "first"):
-            vals = [r[key] for r in rows if r[key] is not None]
-            print(key, (np.median(vals) if key == "first" else np.mean(vals)) if vals else "—")
-    return rows
+class CountedF:
+    """Внешний счётчик вычислений (так же устроен счётчик на битве)."""
+
+    def __init__(self, tf, max_nfe):
+        self.tf, self.max_nfe, self.nfe = tf, max_nfe, 0
+
+    def __call__(self, x):
+        self.nfe += 1
+        if self.nfe > self.max_nfe:
+            raise BudgetExceeded("Превышен бюджет вычислений")
+        return self.tf(x)
+
+
+def run_once(tf, seed, nfe):
+    cf = CountedF(tf, nfe)
+    kw = {"constraints": list(tf.constraints)} if tf.constraints else {}
+    t0 = time.perf_counter()
+    res = optimize(cf, list(tf.bounds), max_nfe=nfe, seed=seed, **kw)
+    elapsed = time.perf_counter() - t0
+    x = np.clip(np.asarray(res["x"], dtype=float), tf.lower, tf.upper)
+    fx = tf(x)                                   # независимый пересчёт значения
+    return {"func": tf.name, "seed": seed, "x1": float(x[0]), "x2": float(x[1]), "f": fx,
+            "e": tf.error(fx), "success": bool(tf.error(fx) <= tf.eps and tf.is_feasible(x)),
+            "nfe": cf.nfe, "time_s": elapsed}, res
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("--func", default="rosenbrock")
-    p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--runs", type=int, default=1)
-    p.add_argument("--max-nfe", type=int, default=10000)
-    p.add_argument("--mode", choices=["ga", "bfgs", "hybrid", "all"], default="hybrid")
-    args = p.parse_args()
-    modes = ["hybrid", "ga", "bfgs"] if args.mode == "all" else [args.mode]
-    data = []
-    for mode in modes:
-        data.extend(series(get_function(args.func), mode, args.seed, args.runs, args.max_nfe))
-        if args.runs == 1:
-            r = data[-1]
-            print("seed={seed} x*=({x1:.12g}, {x2:.12g}) f(x*)={f:.10g} NFE={nfe} время={time_s:.5f} с".format(**r),
-                  "успех" if r["success"] else "порог не достигнут")
-            print("JSON:", json.dumps(r))
-    if args.runs > 1 and args.mode == "all":
-        with open("results.csv", "w", newline="", encoding="utf8") as file:
-            out = csv.DictWriter(file, fieldnames=data[0].keys())
-            out.writeheader()
-            out.writerows(data)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--func", default="rastrigin")
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--nfe", type=int, default=10_000)
+    ap.add_argument("--runs", type=int, default=1, help="число запусков с зёрнами seed..seed+runs-1")
+    a = ap.parse_args()
+    tf = get_function(a.func)
+
+    rows = []
+    for s in range(a.seed, a.seed + a.runs):
+        out, _ = run_once(tf, s, a.nfe)
+        rows.append(out)
+        print(f"seed={s:<3} x* = ({out['x1']:.6f}, {out['x2']:.6f})  f(x*) = {out['f']:.10g}  "
+              f"NFE = {out['nfe']}  время = {out['time_s']:.4f} с  {'успех' if out['success'] else ''}")
+    if a.runs == 1:
+        print("JSON:", json.dumps(rows[0], ensure_ascii=False))
+    else:
+        f = np.array([r["f"] for r in rows])
+        t = np.array([r["time_s"] for r in rows])
+        print(f"\n{tf.title}: f* = {tf.f_star:.10g}")
+        print(f"лучшее {f.min():.10g} | медиана {np.median(f):.10g} | худшее {f.max():.10g}")
+        print(f"доля успехов {np.mean([r['success'] for r in rows]):.2f} | "
+              f"время: среднее {t.mean():.4f} с, медиана {np.median(t):.4f} с")
+        print("| Лучшее f | Медиана f | Худшее f | Доля успехов | Среднее время, с | Среднее NFE |")
+        print("|---|---|---|---|---|---|")
+        print(f"| {f.min():.6g} | {np.median(f):.6g} | {f.max():.6g} | "
+              f"{np.mean([r['success'] for r in rows]):.2f} | {t.mean():.4f} | "
+              f"{np.mean([r['nfe'] for r in rows]):.0f} |")
